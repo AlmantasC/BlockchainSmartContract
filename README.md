@@ -174,3 +174,79 @@ Toliau galimos trys šakos:
 * Prekės aprašas saugomas tik kaip tekstas; atsargų kiekis nesekamas –
   pardavėjas pats išjungia prekę (`setProductActive`) arba atmeta užsakymą.
 * Visi duomenys grandinėje vieši – kiekvienas mato užsakymus, sumas ir adresus.
+
+## 7. Paleidimas (v0.1 – sutartis ir testai)
+
+**Naudotos versijos:** Node.js 26.14, npm 11.21, Hardhat 3.25,
+`@nomicfoundation/hardhat-toolbox-mocha-ethers` 4.0, ethers 6.17,
+Solidity 0.8.28 (optimizatorius įjungtas, 200 runs), TypeScript 6.0.
+
+**Vietinis tinklas:** RPC `http://127.0.0.1:8545`, chain ID `31337`.
+
+```bash
+# 1. Priklausomybės
+npm install
+
+# 2. Kompiliavimas ir testai (testai naudoja atskirą, atmintyje veikiantį tinklą)
+npx hardhat compile
+npx hardhat test
+
+# 3. Vietinis mazgas (atskirame terminale; veikia, kol neuždaromas)
+npx hardhat node
+
+# 4. Sutarties diegimas į vietinį mazgą + pradinės prekės
+npm run deploy:local
+```
+
+Diegimo scenarijus [scripts/deploy.ts](scripts/deploy.ts) įdiegia sutartį,
+paskelbia dvi prekes (*Belaidės ausinės* – 0.1 ETH, *Mechaninė klaviatūra* –
+0.25 ETH) ir įrašo sutarties adresą bei ABI į `deployments/localhost.json`.
+
+**Dalyvių paskyros** – standartinės `npx hardhat node` paskyros
+(viešai žinomi testiniai raktai, **niekada nenaudoti tikrame tinkle**):
+
+| # | Vaidmuo | Adresas |
+|---|---|---|
+| 0 | Pardavėjas (diegia sutartį) | `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266` |
+| 1 | Pirkėjas | `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` |
+| 2 | Kurjeris | `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` |
+| 3 | Pašalinis (neleistiniems veiksmams) | `0x90F79bf6EB2c4f870365E785982E1f101E93b906` |
+
+Iš naujo pradėti nuo pradinės būsenos: sustabdyti `npx hardhat node`
+(Ctrl+C), paleisti iš naujo ir vėl įvykdyti `npm run deploy:local`
+(mazgas būseną laiko tik atmintyje).
+
+## 8. Projekto struktūra
+
+```
+contracts/Marketplace.sol   išmanioji sutartis
+scripts/deploy.ts           diegimas + pradiniai duomenys
+test/Marketplace.ts         automatiniai testai (mocha + chai + ethers)
+hardhat.config.ts           Hardhat konfigūracija (kompiliatorius, localhost tinklas)
+```
+
+## 9. Testų rezultatai (v0.1)
+
+`npx hardhat test` – **12 passing**:
+
+* diegimas, prekės paskelbimas, ne pardavėjo bandymas paskelbti prekę;
+* pilna sėkminga eiga su įvykių, būsenų ir ETH balansų patikra
+  (pinigai pereina pirkėjas → sutartis → pardavėjas);
+* svetimų paskyrų bandymai patvirtinti užsakymą, pažymėti pristatymą,
+  patvirtinti gavimą – atmetami, būsena nepasikeičia;
+* etapų praleidimas ir netinkama mokėjimo suma (per maža / per didelė);
+* atšaukimas su grąžinimu, draudimas atšaukti po patvirtinimo,
+  draudimas gauti tą patį mokėjimą du kartus.
+
+## Versijos
+
+* **v0.1** – modelio aprašymas, sekų diagrama, sutartis, diegimo scenarijus,
+  pirmieji testai.
+* v0.2 – DApp su MetaMask, išplėsti testai *(planuojama)*.
+* v0.3 – DI peržiūra ir palyginimas su v0.2 *(planuojama)*.
+
+## DI naudojimo atskleidimas
+
+Kuriant v0.1 naudotas Claude Code (modelis Claude Opus 5.5) projekto
+struktūrai, sutarties, testų ir dokumentacijos juodraščiams. Visas kodas
+peržiūrėtas, paleistas ir patikrintas testais.
