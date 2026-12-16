@@ -16,7 +16,8 @@ contract Marketplace {
         Delivered, // kurjeris pažymėjo pristatymą
         Completed, // pirkėjas patvirtino gavimą (galutinė)
         Cancelled, // pirkėjas atšaukė iki patvirtinimo (galutinė)
-        Rejected // pardavėjas atmetė iki patvirtinimo (galutinė)
+        Rejected, // pardavėjas atmetė iki patvirtinimo (galutinė)
+        Refunded // pirkėjas atgavo pinigus, nes kurjeris nepristatė laiku (galutinė)
     }
 
     struct Product {
@@ -25,12 +26,14 @@ contract Marketplace {
         bool active;
     }
 
+    // buyer + state + updatedAt telpa į vieną slot'ą (20 + 1 + 8 baitai)
     struct Order {
-        uint256 productId;
         address buyer;
-        address courier;
-        uint256 amount; // užfiksuota kaina užsakymo metu, wei
         OrderState state;
+        uint64 updatedAt; // paskutinio būsenos pokyčio laikas
+        address courier;
+        uint256 productId;
+        uint256 amount; // užfiksuota kaina užsakymo metu, wei
     }
 
     // ---------------------------------------------------------------------
@@ -38,6 +41,9 @@ contract Marketplace {
     // ---------------------------------------------------------------------
 
     address public immutable seller;
+
+    uint64 public constant DELIVERY_PERIOD = 7 days;
+    uint64 public constant RECEIPT_PERIOD = 3 days;
 
     Product[] private _products;
     Order[] private _orders;
@@ -57,6 +63,7 @@ contract Marketplace {
     event OrderCompleted(uint256 indexed orderId, address indexed buyer, uint256 amount);
     event OrderCancelled(uint256 indexed orderId, address indexed buyer, uint256 amount);
     event OrderRejected(uint256 indexed orderId, address indexed buyer, uint256 amount);
+    event OrderRefunded(uint256 indexed orderId, address indexed buyer, uint256 amount);
     event Withdrawal(address indexed account, uint256 amount);
 
     // ---------------------------------------------------------------------
@@ -77,6 +84,7 @@ contract Marketplace {
     error ZeroPrice();
     error NothingToWithdraw();
     error TransferFailed();
+    error DeadlineNotReached(uint256 deadline);
 
     // ---------------------------------------------------------------------
     // Modifikatoriai
@@ -134,7 +142,7 @@ contract Marketplace {
         if (courier == address(0) || courier == seller || courier == o.buyer) revert InvalidCourier();
 
         o.courier = courier;
-        o.state = OrderState.Confirmed;
+        _setState(o, OrderState.Confirmed);
         emit OrderConfirmed(orderId, courier);
     }
 
@@ -146,9 +154,21 @@ contract Marketplace {
         inState(orderId, OrderState.Created)
     {
         Order storage o = _orders[orderId];
-        o.state = OrderState.Rejected;
+        _setState(o, OrderState.Rejected);
         pendingWithdrawals[o.buyer] += o.amount;
         emit OrderRejected(orderId, o.buyer, o.amount);
+    }
+
+    /// @notice Atsiimti mokėjimą, jei pirkėjas nepatvirtino gavimo per RECEIPT_PERIOD nuo pristatymo.
+    function claimPayment(uint256 orderId)
+        external
+        onlySeller
+        orderExists(orderId)
+        inState(orderId, OrderState.Delivered)
+    {
+        Order storage o = _orders[orderId];
+        _requireDeadlinePassed(o.updatedAt + RECEIPT_PERIOD);
+        _complete(orderId, o);
     }
 
     // ---------------------------------------------------------------------
@@ -166,11 +186,12 @@ contract Marketplace {
         orderId = _orders.length;
         _orders.push(
             Order({
-                productId: productId,
                 buyer: msg.sender,
+                state: OrderState.Created,
+                updatedAt: uint64(block.timestamp),
                 courier: address(0),
-                amount: msg.value,
-                state: OrderState.Created
+                productId: productId,
+                amount: msg.value
             })
         );
         emit OrderPlaced(orderId, productId, msg.sender, msg.value);
@@ -181,7 +202,7 @@ contract Marketplace {
         Order storage o = _orders[orderId];
         if (msg.sender != o.buyer) revert NotBuyer();
 
-        o.state = OrderState.Cancelled;
+        _setState(o, OrderState.Cancelled);
         pendingWithdrawals[o.buyer] += o.amount;
         emit OrderCancelled(orderId, o.buyer, o.amount);
     }
@@ -191,9 +212,22 @@ contract Marketplace {
         Order storage o = _orders[orderId];
         if (msg.sender != o.buyer) revert NotBuyer();
 
-        o.state = OrderState.Completed;
-        pendingWithdrawals[seller] += o.amount;
-        emit OrderCompleted(orderId, o.buyer, o.amount);
+        _complete(orderId, o);
+    }
+
+    /// @notice Susigrąžinti pinigus, jei kurjeris nepristatė per DELIVERY_PERIOD nuo patvirtinimo.
+    function refundUndelivered(uint256 orderId)
+        external
+        orderExists(orderId)
+        inState(orderId, OrderState.Confirmed)
+    {
+        Order storage o = _orders[orderId];
+        if (msg.sender != o.buyer) revert NotBuyer();
+        _requireDeadlinePassed(o.updatedAt + DELIVERY_PERIOD);
+
+        _setState(o, OrderState.Refunded);
+        pendingWithdrawals[o.buyer] += o.amount;
+        emit OrderRefunded(orderId, o.buyer, o.amount);
     }
 
     // ---------------------------------------------------------------------
@@ -205,7 +239,7 @@ contract Marketplace {
         Order storage o = _orders[orderId];
         if (msg.sender != o.courier) revert NotCourier();
 
-        o.state = OrderState.Delivered;
+        _setState(o, OrderState.Delivered);
         emit OrderDelivered(orderId, msg.sender);
     }
 
@@ -245,5 +279,32 @@ contract Marketplace {
 
     function getOrder(uint256 orderId) external view orderExists(orderId) returns (Order memory) {
         return _orders[orderId];
+    }
+
+    /// @notice Aktyvus užsakymo terminas: pristatymo (Confirmed) arba gavimo patvirtinimo (Delivered); kitaip 0.
+    function deadlineOf(uint256 orderId) external view orderExists(orderId) returns (uint256) {
+        Order storage o = _orders[orderId];
+        if (o.state == OrderState.Confirmed) return o.updatedAt + DELIVERY_PERIOD;
+        if (o.state == OrderState.Delivered) return o.updatedAt + RECEIPT_PERIOD;
+        return 0;
+    }
+
+    // ---------------------------------------------------------------------
+    // Vidinės
+    // ---------------------------------------------------------------------
+
+    function _setState(Order storage o, OrderState s) private {
+        o.state = s;
+        o.updatedAt = uint64(block.timestamp);
+    }
+
+    function _complete(uint256 orderId, Order storage o) private {
+        _setState(o, OrderState.Completed);
+        pendingWithdrawals[seller] += o.amount;
+        emit OrderCompleted(orderId, o.buyer, o.amount);
+    }
+
+    function _requireDeadlinePassed(uint256 deadline) private view {
+        if (block.timestamp < deadline) revert DeadlineNotReached(deadline);
     }
 }
