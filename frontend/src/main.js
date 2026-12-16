@@ -18,6 +18,7 @@ let orders = [];
 let busy = false;
 let refreshPromise = null;
 let refreshAgain = false;
+let dataErrorShown = false;
 
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "–");
 const eth = (wei) => `${formatEther(wei)} ETH`;
@@ -122,6 +123,11 @@ async function checkNetwork() {
 
 async function setupContract() {
   if (!info) return;
+  if (BigInt(info.chainId) !== CHAIN_ID) {
+    showError(`contract.json skirtas tinklui ${info.chainId}, o DApp naudoja ${CHAIN_ID}. Įvykdykite „npm run deploy:local“.`);
+    setConnectedUi(false);
+    return;
+  }
   const code = await provider.getCode(info.address);
   if (code === "0x") {
     showError(
@@ -175,8 +181,13 @@ async function loadData() {
     $("myPending").textContent = eth(pending);
     $("withdrawBtn").disabled = busy || (pending === 0n && !showAll());
     render();
+    if (dataErrorShown) {
+      clearError();
+      dataErrorShown = false;
+    }
   } catch (e) {
-    showError(`Nepavyko nuskaityti duomenų: ${e.shortMessage ?? e.message}`);
+    showError(`Nepavyko nuskaityti duomenų – ar veikia vietinis mazgas („npm run node“)? (${e.shortMessage ?? e.message})`);
+    dataErrorShown = true;
   }
 }
 
@@ -305,6 +316,10 @@ function explainError(e) {
   }
   if (rev?.name) return `sutartis atmetė veiksmą – ${ERRORS[rev.name]?.(rev.args) ?? rev.name}`;
   if (e?.code === "INSUFFICIENT_FUNDS") return "nepakanka ETH.";
+  const raw = [e?.shortMessage, e?.message, e?.info?.error?.message, e?.info?.error?.data?.message].join(" ");
+  if (/nonce/i.test(raw)) {
+    return "MetaMask naudoja pasenusį nonce (mazgas paleistas iš naujo?). MetaMask → Settings → Advanced → Clear activity tab data ir bandykite dar kartą.";
+  }
   return e?.shortMessage ?? e?.message ?? String(e);
 }
 
@@ -373,11 +388,19 @@ $("withdrawBtn").addEventListener("click", () => runTx("Lėšų atsiėmimas", ()
 $("productForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const name = $("productName").value.trim();
+  if (!name) {
+    setTx("error", "<span>Įveskite prekės pavadinimą.</span>");
+    return;
+  }
   let price;
   try {
     price = parseEther($("productPrice").value.trim().replace(",", "."));
   } catch {
     setTx("error", "<span>Netinkama kaina. Pavyzdys: 0.15</span>");
+    return;
+  }
+  if (price <= 0n) {
+    setTx("error", "<span>Kaina turi būti didesnė už 0.</span>");
     return;
   }
   runTx(`Prekės „${name}“ paskelbimas`, async () => {
