@@ -1,0 +1,24 @@
+{
+  "name": "blockchain-smart-contract",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prekių pirkimo ir pristatymo išmanioji sutartis ir DApp (VU Blokų grandinių technologijos, 4 užduotis)",
+  "type": "module",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.ts --network localhost"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox-mocha-ethers": "^4.0.0",
+    "@types/chai": "^5.2.3",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^26.6.12",
+    "chai": "^6.3.0",
+    "ethers": "^6.17.0",
+    "hardhat": "^3.25.0",
+    "mocha": "^12.0.3",
+    "typescript": "~6.0.3"
+  }
+}
