@@ -1,4 +1,4 @@
-import { BrowserProvider, Contract, ZeroAddress, formatEther, getAddress } from "ethers";
+import { BrowserProvider, Contract, ZeroAddress, formatEther, getAddress, isAddress, parseEther } from "ethers";
 
 const CHAIN_ID = 31337n;
 const CHAIN = {
@@ -16,7 +16,8 @@ let provider, signer, account, contract, info, seller;
 let products = [];
 let orders = [];
 let busy = false;
-let refreshing = false;
+let refreshPromise = null;
+let refreshAgain = false;
 
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "–");
 const eth = (wei) => `${formatEther(wei)} ETH`;
@@ -55,7 +56,7 @@ async function init() {
     showError(e.message);
   }
 
-  provider = new BrowserProvider(window.ethereum, "any");
+  provider = new BrowserProvider(window.ethereum, "any", { cacheTimeout: -1 });
   window.ethereum.on("accountsChanged", onAccountsChanged);
   window.ethereum.on("chainChanged", () => window.location.reload());
 
@@ -143,9 +144,23 @@ async function setupContract() {
   provider.on("block", () => refresh());
 }
 
-async function refresh() {
-  if (!contract || refreshing) return;
-  refreshing = true;
+function refresh() {
+  if (!contract) return Promise.resolve();
+  if (refreshPromise) {
+    refreshAgain = true;
+    return refreshPromise;
+  }
+  refreshPromise = (async () => {
+    do {
+      refreshAgain = false;
+      await loadData();
+    } while (refreshAgain);
+    refreshPromise = null;
+  })();
+  return refreshPromise;
+}
+
+async function loadData() {
   try {
     const [productCount, orderCount, pending, balance] = await Promise.all([
       contract.productCount(),
@@ -162,8 +177,6 @@ async function refresh() {
     render();
   } catch (e) {
     showError(`Nepavyko nuskaityti duomenų: ${e.shortMessage ?? e.message}`);
-  } finally {
-    refreshing = false;
   }
 }
 
@@ -182,9 +195,8 @@ function render() {
   document.querySelectorAll(".seller-only").forEach((el) => el.classList.toggle("hidden", !isSeller() && !showAll()));
   renderProducts();
   renderOrders();
-  document.querySelectorAll("main button").forEach((b) => {
-    if (busy) b.disabled = true;
-  });
+  $("productForm").querySelector("button").disabled = busy;
+  if (busy) document.querySelectorAll("main button").forEach((b) => (b.disabled = true));
 }
 
 function renderProducts() {
@@ -257,6 +269,122 @@ function orderActions(o, id, state) {
 function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
+
+const ERRORS = {
+  NotSeller: () => "šį veiksmą gali atlikti tik pardavėjas.",
+  NotBuyer: () => "šį veiksmą gali atlikti tik šio užsakymo pirkėjas.",
+  NotCourier: () => "pristatymą gali pažymėti tik paskirtas kurjeris.",
+  SellerCannotBuy: () => "pardavėjas negali pirkti savo prekės.",
+  ProductNotFound: () => "tokios prekės nėra.",
+  ProductInactive: () => "prekė šiuo metu neparduodama.",
+  OrderNotFound: () => "tokio užsakymo nėra.",
+  InvalidState: ([cur, exp]) =>
+    `veiksmas negalimas, kai užsakymas „${STATES[Number(cur)]}“ (reikia „${STATES[Number(exp)]}“).`,
+  WrongPayment: ([sent, exp]) => `netinkama suma ${eth(sent)}, reikia ${eth(exp)}.`,
+  InvalidCourier: () => "netinkamas kurjeris: negali būti tuščias adresas, pardavėjas ar pirkėjas.",
+  EmptyName: () => "pavadinimas negali būti tuščias.",
+  ZeroPrice: () => "kaina turi būti didesnė už 0.",
+  NothingToWithdraw: () => "neturite priskirtų lėšų.",
+  TransferFailed: () => "nepavyko pervesti lėšų.",
+};
+
+function findRevertData(e) {
+  for (const d of [e?.data, e?.info?.error?.data, e?.info?.error?.data?.data, e?.error?.data]) {
+    if (typeof d === "string" && d.startsWith("0x")) return d;
+  }
+}
+
+function explainError(e) {
+  if (e?.code === "ACTION_REJECTED" || e?.info?.error?.code === 4001) return "transakcija atšaukta piniginėje.";
+  let rev = e?.revert;
+  if (!rev) {
+    const data = findRevertData(e);
+    try {
+      rev = data && contract.interface.parseError(data);
+    } catch {}
+  }
+  if (rev?.name) return `sutartis atmetė veiksmą – ${ERRORS[rev.name]?.(rev.args) ?? rev.name}`;
+  if (e?.code === "INSUFFICIENT_FUNDS") return "nepakanka ETH.";
+  return e?.shortMessage ?? e?.message ?? String(e);
+}
+
+function setTx(kind, html) {
+  const el = $("txStatus");
+  el.className = `tx ${kind}`;
+  el.innerHTML = html;
+}
+
+async function runTx(label, send) {
+  if (busy) return;
+  busy = true;
+  render();
+  setTx("pending", `<span><b>${label}</b>: patvirtinkite transakciją MetaMask piniginėje…</span>`);
+  let result;
+  try {
+    const tx = await send();
+    setTx("pending", `<span><b>${label}</b>: išsiųsta <code>${short(tx.hash)}</code>, laukiama įtraukimo į bloką…</span>`);
+    const receipt = await tx.wait();
+    result = ["success", `patvirtinta bloke #${receipt.blockNumber}.`];
+  } catch (e) {
+    result = ["error", escapeHtml(explainError(e))];
+  }
+  busy = false;
+  await refresh();
+  setTx(result[0], `<span><b>${label}</b>: ${result[1]}</span>`);
+}
+
+function onAction(action, id) {
+  switch (action) {
+    case "order": {
+      const p = products[id];
+      return runTx(`Užsakymas „${p.name}“`, () => contract.placeOrder(id, { value: p.price }));
+    }
+    case "toggle": {
+      const p = products[id];
+      return runTx(p.active ? "Prekės išjungimas" : "Prekės įjungimas", () => contract.setProductActive(id, !p.active));
+    }
+    case "confirm": {
+      const courier = document.querySelector(`[data-courier="${id}"]`).value.trim();
+      if (!isAddress(courier)) {
+        setTx("error", "<span>Įveskite teisingą kurjerio adresą (0x…, 40 šešioliktainių simbolių).</span>");
+        return;
+      }
+      return runTx(`Užsakymo #${id} patvirtinimas`, () => contract.confirmOrder(id, courier));
+    }
+    case "reject":
+      return runTx(`Užsakymo #${id} atmetimas`, () => contract.rejectOrder(id));
+    case "cancel":
+      return runTx(`Užsakymo #${id} atšaukimas`, () => contract.cancelOrder(id));
+    case "deliver":
+      return runTx(`Užsakymo #${id} pristatymas`, () => contract.markDelivered(id));
+    case "receive":
+      return runTx(`Užsakymo #${id} gavimo patvirtinimas`, () => contract.confirmReceipt(id));
+  }
+}
+
+$("app").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-action]");
+  if (btn) onAction(btn.dataset.action, Number(btn.dataset.id));
+});
+
+$("withdrawBtn").addEventListener("click", () => runTx("Lėšų atsiėmimas", () => contract.withdraw()));
+
+$("productForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("productName").value.trim();
+  let price;
+  try {
+    price = parseEther($("productPrice").value.trim().replace(",", "."));
+  } catch {
+    setTx("error", "<span>Netinkama kaina. Pavyzdys: 0.15</span>");
+    return;
+  }
+  runTx(`Prekės „${name}“ paskelbimas`, async () => {
+    const tx = await contract.listProduct(name, price);
+    $("productForm").reset();
+    return tx;
+  });
+});
 
 $("showAllActions").addEventListener("change", () => refresh());
 
