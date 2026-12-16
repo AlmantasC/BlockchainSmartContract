@@ -43,7 +43,7 @@ gas analizė).
 | S6 | Logika | `setProductActive` išsiunčia įvykį net jei reikšmė nepasikeitė. | Atmesti veiksmą be pokyčio. | **Atmesta** |
 | D1 | DApp saugumas | **XSS**: prekės pavadinimas be ekranavimo įterpiamas į transakcijos būsenos `innerHTML` (`runTx` etiketė). Pardavėjas gali paskelbti prekę, kurios pavadinimas yra HTML/JS, ir jis bus įvykdytas pirkėjo naršyklėje paspaudus „Užsakyti“. | Ekranuoti etiketę `runTx` viduje. | **Priimta** |
 | D2 | DApp klaidos | Nepavykus nuskaityti duomenų (pvz. mazgas trumpam nepasiekiamas), klaidos juosta lieka net vėliau sėkmingai nuskaičius. | Paslėpti duomenų klaidą po sėkmingo nuskaitymo. | **Priimta** |
-| D3 | DApp klaidos | Neigiama kaina formoje (`-1`) praeina `parseEther` ir baigiasi technine ethers klaida „value out-of-bounds“; pavadinimas iš tarpų praeina HTML `required`. | Patikrinti formą prieš siunčiant ir rodyti suprantamą žinutę. | **Priimta** |
+| D3 | DApp klaidos | Neigiama kaina formoje (`-1`) praeina `parseEther` ir baigiasi technine ethers klaida „value out-of-bounds“. (Nulinę kainą ir tuščią pavadinimą jau atmeta sutartis su suprantama žinute – patikslinta po palyginimo.) | Patikrinti formą prieš siunčiant ir rodyti suprantamą žinutę. | **Priimta** |
 | D4 | DApp klaidos | Paleidus mazgą iš naujo MetaMask naudoja seną *nonce*, o vartotojas mato tik techninę žinutę. | Atpažinti *nonce* klaidą ir parodyti, ką daryti. | **Priimta** |
 | D5 | DApp | `contract.json` `chainId` netikrinamas – sąsaja galėtų bandyti naudoti kito tinklo adresą. | Patikrinti `chainId` įkeliant. | **Priimta** |
 | D6 | DApp | Sąsaja parašyta be karkaso. | Perrašyti su React + TypeScript. | **Atmesta** |
