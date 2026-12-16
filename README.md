@@ -175,11 +175,12 @@ Toliau galimos trys šakos:
   pardavėjas pats išjungia prekę (`setProductActive`) arba atmeta užsakymą.
 * Visi duomenys grandinėje vieši – kiekvienas mato užsakymus, sumas ir adresus.
 
-## 7. Paleidimas (v0.1 – sutartis ir testai)
+## 7. Paleidimas
 
 **Naudotos versijos:** Node.js 26.14, npm 11.21, Hardhat 3.25,
 `@nomicfoundation/hardhat-toolbox-mocha-ethers` 4.0, ethers 6.17,
-Solidity 0.8.28 (optimizatorius įjungtas, 200 runs), TypeScript 6.0.
+Solidity 0.8.28 (optimizatorius įjungtas, 200 runs), TypeScript 6.0,
+Vite 8.4, MetaMask naršyklės plėtinys.
 
 **Vietinis tinklas:** RPC `http://127.0.0.1:8545`, chain ID `31337`.
 
@@ -187,23 +188,40 @@ Solidity 0.8.28 (optimizatorius įjungtas, 200 runs), TypeScript 6.0.
 # 1. Priklausomybės
 npm install
 
-# 2. Kompiliavimas ir testai (testai naudoja atskirą, atmintyje veikiantį tinklą)
-npx hardhat compile
+# 2. Testai (naudoja atskirą, atmintyje veikiantį tinklą)
 npx hardhat test
 
-# 3. Vietinis mazgas (atskirame terminale; veikia, kol neuždaromas)
+# 3. Vietinis mazgas – 1 terminalas, palikti veikti
 npx hardhat node
 
-# 4. Sutarties diegimas į vietinį mazgą + pradinės prekės
+# 4. Sutarties diegimas + pradinės prekės – 2 terminalas
 npm run deploy:local
+
+# 5. DApp – 2 terminalas, atidaryti http://localhost:5173
+npm run dev
 ```
 
-Diegimo scenarijus [scripts/deploy.ts](scripts/deploy.ts) įdiegia sutartį,
-paskelbia dvi prekes (*Belaidės ausinės* – 0.1 ETH, *Mechaninė klaviatūra* –
-0.25 ETH) ir įrašo sutarties adresą bei ABI į `deployments/localhost.json`.
+### Kaip DApp gauna sutarties adresą ir ABI
 
-**Dalyvių paskyros** – standartinės `npx hardhat node` paskyros
-(viešai žinomi testiniai raktai, **niekada nenaudoti tikrame tinkle**):
+[scripts/deploy.ts](scripts/deploy.ts) po diegimo įrašo `{ chainId, address, abi }`
+į `frontend/public/contract.json` (ir `deployments/localhost.json`). DApp šį
+failą nuskaito paleidimo metu (`fetch("/contract.json")`). Failas generuojamas,
+todėl į repozitoriją nekeliamas. Jei adresu sutarties nėra (pvz. mazgas
+paleistas iš naujo be diegimo), DApp parodo klaidą su nurodymu.
+
+### MetaMask paruošimas
+
+1. MetaMask → *Add network manually*:
+   * Network name: `Hardhat Local`
+   * RPC URL: `http://127.0.0.1:8545`
+   * Chain ID: `31337`
+   * Currency symbol: `ETH`
+
+   (Arba DApp mygtukas **Perjungti tinklą** pasiūlo tinklą pridėti automatiškai.)
+2. *Import account* – importuoti 4 paskyras, kurių privačius raktus
+   `npx hardhat node` atspausdina paleidimo metu (Account #0–#3). Tai viešai
+   žinomi testiniai raktai – **niekada nenaudoti tikrame tinkle**; į
+   repozitoriją jie nekeliami.
 
 | # | Vaidmuo | Adresas |
 |---|---|---|
@@ -212,41 +230,132 @@ paskelbia dvi prekes (*Belaidės ausinės* – 0.1 ETH, *Mechaninė klaviatūra*
 | 2 | Kurjeris | `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` |
 | 3 | Pašalinis (neleistiniems veiksmams) | `0x90F79bf6EB2c4f870365E785982E1f101E93b906` |
 
-Iš naujo pradėti nuo pradinės būsenos: sustabdyti `npx hardhat node`
-(Ctrl+C), paleisti iš naujo ir vėl įvykdyti `npm run deploy:local`
-(mazgas būseną laiko tik atmintyje).
+### Pradėti iš naujo nuo pradinės būsenos
 
-## 8. Projekto struktūra
+1. Sustabdyti `npx hardhat node` (Ctrl+C) ir paleisti iš naujo.
+2. `npm run deploy:local`.
+3. MetaMask → *Settings → Advanced → Clear activity tab data* (kiekvienai
+   naudotai paskyrai), kitaip MetaMask naudos seną *nonce* ir transakcijos
+   nepavyks.
+4. Perkrauti DApp puslapį.
+
+## 8. DApp
+
+### Sąsajos veiksmai ir sutarties funkcijos
+
+| GUI veiksmas | Kas mato | Sutarties funkcija |
+|---|---|---|
+| **Prisijungti su MetaMask** | visi | `eth_requestAccounts` (piniginė) |
+| Prekių sąrašas, užsakymų lentelė, balansai | prisijungę | `productCount`, `getProduct`, `orderCount`, `getOrder`, `pendingWithdrawals`, `seller` (skaitymas, `eth_call`) |
+| **Užsakyti** (prekės kortelė) | ne pardavėjas | `placeOrder(productId)` + `value = price` |
+| **Paskelbti** (forma „Nauja prekė“) | pardavėjas | `listProduct(name, price)` |
+| **Išjungti / Įjungti** (prekės kortelė) | pardavėjas | `setProductActive(productId, active)` |
+| **Patvirtinti** + kurjerio adresas | pardavėjas, būsena *Sukurtas* | `confirmOrder(orderId, courier)` |
+| **Atmesti** | pardavėjas, būsena *Sukurtas* | `rejectOrder(orderId)` |
+| **Atšaukti** | to užsakymo pirkėjas, *Sukurtas* | `cancelOrder(orderId)` |
+| **Pažymėti pristatytą** | paskirtas kurjeris, *Patvirtintas* | `markDelivered(orderId)` |
+| **Patvirtinti gavimą** | to užsakymo pirkėjas, *Pristatytas* | `confirmReceipt(orderId)` |
+| **Atsiimti** (Mano priskirtos lėšos) | kas turi lėšų | `withdraw()` |
+
+Mygtukai rodomi pagal paskyros vaidmenį ir užsakymo būseną, bet tai tik
+patogumas: teisės tikrinamos sutartyje. Pažymėjus **„Rodyti visus
+veiksmus“** matomi visi mygtukai, todėl galima pabandyti neleistiną veiksmą
+(pvz. pašalinio paskyra žymi pristatymą) ir pamatyti, kad sutartis jį atmeta.
+
+### Elgsena
+
+* **Tinklas.** Rodomas chain ID; kitas tinklas pažymimas raudonai, rodomas
+  įspėjimas ir mygtukas **Perjungti tinklą** (`wallet_switchEthereumChain`,
+  jei tinklo nėra – `wallet_addEthereumChain`). Pakeitus tinklą puslapis
+  perkraunamas.
+* **Paskyros keitimas.** `accountsChanged` metu atnaujinama paskyra, vaidmuo,
+  duomenys ir galimi veiksmai.
+* **Transakcijos eiga.** „Patvirtinkite transakciją MetaMask piniginėje…“ →
+  „Išsiųsta 0x…, laukiama įtraukimo į bloką…“ → „Patvirtinta bloke #N“.
+  Kol transakcija vyksta, mygtukai išjungti. Rezultatas parodomas tik
+  atnaujinus duomenis.
+* **Klaidos.** Atmetus piniginėje – „transakcija atšaukta piniginėje“.
+  Sutarties atmestas veiksmas dekoduojamas pagal *custom error* į
+  suprantamą žinutę (pvz. „sutartis atmetė veiksmą – pristatymą gali
+  pažymėti tik paskirtas kurjeris“). Tokiu atveju MetaMask langas net
+  neatsidaro, nes klaida aptinkama jau `eth_estimateGas` metu.
+* **Atnaujinimas.** Duomenys perskaitomi po kiekvienos transakcijos ir
+  kiekvieno naujo bloko, todėl matomi ir kitų dalyvių veiksmai.
+
+### Ekranvaizdžiai
+
+| | |
+|---|---|
+| Prieš prisijungiant ![](docs/screenshots/01-prisijungimas.png) | Pirkėjas: užsakymas ir atšaukimas ![](docs/screenshots/02-pirkejas.png) |
+| Pardavėjas: patvirtinimas, nauja prekė ![](docs/screenshots/03-pardavejas.png) | Neleistinas veiksmas atmestas sutarties ![](docs/screenshots/04-neleistinas-veiksmas.png) |
+| Užbaigta eiga, lėšos atsiimtos ![](docs/screenshots/05-uzbaigta.png) | Mobilus vaizdas ![](docs/screenshots/06-mobilus.png) |
+
+## 9. Projekto struktūra
 
 ```
-contracts/Marketplace.sol   išmanioji sutartis
-scripts/deploy.ts           diegimas + pradiniai duomenys
-test/Marketplace.ts         automatiniai testai (mocha + chai + ethers)
-hardhat.config.ts           Hardhat konfigūracija (kompiliatorius, localhost tinklas)
+contracts/Marketplace.sol              išmanioji sutartis
+contracts/test/ReentrantBuyer.sol      pagalbinė sutartis reentrancy testui
+scripts/deploy.ts                      diegimas + pradiniai duomenys
+test/Marketplace.ts                    automatiniai testai (mocha + chai + ethers)
+frontend/index.html                    DApp sąsaja
+frontend/src/main.js                   DApp logika (ethers.js + MetaMask)
+frontend/src/style.css                 stiliai
+hardhat.config.ts                      Hardhat konfigūracija
 ```
 
-## 9. Testų rezultatai (v0.1)
+## 10. Testavimas
 
-`npx hardhat test` – **12 passing**:
+### Automatiniai sutarties testai
 
-* diegimas, prekės paskelbimas, ne pardavėjo bandymas paskelbti prekę;
-* pilna sėkminga eiga su įvykių, būsenų ir ETH balansų patikra
-  (pinigai pereina pirkėjas → sutartis → pardavėjas);
-* svetimų paskyrų bandymai patvirtinti užsakymą, pažymėti pristatymą,
-  patvirtinti gavimą – atmetami, būsena nepasikeičia;
-* etapų praleidimas ir netinkama mokėjimo suma (per maža / per didelė);
-* atšaukimas su grąžinimu, draudimas atšaukti po patvirtinimo,
-  draudimas gauti tą patį mokėjimą du kartus.
+`npx hardhat test` – **31 passing**:
+
+| Grupė | Kas tikrinama |
+|---|---|
+| Diegimas ir prekės | pardavėjo adresas, prekės paskelbimas ir įvykis, ne pardavėjas negali skelbti |
+| Sėkminga eiga | pilna eiga su įvykiais, būsenomis ir ETH balansais (pirkėjas → sutartis → pardavėjas) |
+| Neleistini veiksmai / Teisės | svetimos paskyros negali patvirtinti, atmesti, atšaukti, pažymėti pristatymo, patvirtinti gavimo, išjungti prekės, atsiimti lėšų; kurjeris – tik savo užsakymą |
+| Netinkami duomenys | tuščias pavadinimas, nulinė kaina, per maža / per didelė suma, neegzistuojanti prekė / užsakymas, išjungta prekė, pardavėjas perka pats, netinkamas kurjeris (0, pardavėjas, pirkėjas) |
+| Veiksmų tvarka ir pakartojimai | etapų praleidimas, dvigubas patvirtinimas / pristatymas / atšaukimas, veiksmai po galutinės būsenos |
+| Atšaukimas ir atmetimas | pirkėjo atšaukimas ir pardavėjo atmetimas su grąžinimu, draudimas atšaukti po patvirtinimo |
+| Lėšų apskaita | keli užsakymai: balansas = užrakinta + priskirta; dvigubas išmokėjimas neįmanomas; reentrancy į `withdraw` nepavyksta; jei gavėjas atmeta ETH, lėšos lieka priskirtos |
+
+Kiekviename neleistino veiksmo teste papildomai tikrinama, kad būsena ir
+apskaita nepasikeitė.
+
+### DApp patikra
+
+Visa eiga per sąsają patikrinta automatizuota naršykle (Chrome + Playwright)
+prieš vietinį mazgą, piniginę imituojant Hardhat atrakintomis paskyromis.
+Patikrinta: prisijungimas ir tinklo rodymas, užsakymas, atmetimas piniginėje
+(klaida 4001 → „transakcija atšaukta piniginėje“), atšaukimas, netinkamas
+kurjerio adresas (UI) ir kurjeris = pardavėjas (atmeta sutartis),
+patvirtinimas, nauja prekė, pašalinio bandymas pažymėti pristatymą ir
+atsiimti lėšas (atmeta sutartis), pristatymas, gavimas, abiejų pusių
+atsiėmimas (sutarties balansas grįžta į 0), paskyrų keitimas ir mobilus
+vaizdas. Ekranvaizdžiai aukščiau – iš šio paleidimo.
+
+Šios patikros metu rastos ir ištaisytos dvi klaidos: po transakcijos likdavo
+išjungtas formos mygtukas „Paskelbti“, o rodomi balansai būdavo pasenę dėl
+ethers.js užklausų kešo (`cacheTimeout: -1`).
+
+**Rankinė patikra su tikra MetaMask** (atlikti prieš demonstraciją):
+
+- [ ] Prisijungimas, paskyra ir tinklas rodomi; kitame tinkle – įspėjimas
+- [ ] Pilna eiga: pirkėjas užsako → pardavėjas patvirtina → kurjeris pažymi → pirkėjas patvirtina → pardavėjas atsiima
+- [ ] Atšaukimas ir grąžinimas
+- [ ] Paskyros pakeitimas MetaMask – atsinaujina vaidmuo ir mygtukai
+- [ ] Transakcijos atmetimas MetaMask lange – rodoma žinutė, duomenys nepasikeičia
+- [ ] Neleistinas veiksmas su „Rodyti visus veiksmus“ – sutartis atmeta
 
 ## Versijos
 
 * **v0.1** – modelio aprašymas, sekų diagrama, sutartis, diegimo scenarijus,
-  pirmieji testai.
-* v0.2 – DApp su MetaMask, išplėsti testai *(planuojama)*.
+  pirmieji testai (12).
+* **v0.2** – DApp su MetaMask, išplėsti testai (31), paleidimo instrukcijos.
 * v0.3 – DI peržiūra ir palyginimas su v0.2 *(planuojama)*.
 
 ## DI naudojimo atskleidimas
 
-Kuriant v0.1 naudotas Claude Code (modelis Claude Opus 5.5) projekto
-struktūrai, sutarties, testų ir dokumentacijos juodraščiams. Visas kodas
-peržiūrėtas, paleistas ir patikrintas testais.
+Kuriant v0.1 ir v0.2 naudotas Claude Code (modelis Claude Opus 5.5)
+projekto struktūrai, sutarties, testų, DApp ir dokumentacijos juodraščiams.
+Visas kodas peržiūrėtas, paleistas ir patikrintas testais.
