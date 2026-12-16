@@ -7,7 +7,7 @@ const CHAIN = {
   rpcUrls: ["http://127.0.0.1:8545"],
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
 };
-const STATES = ["Sukurtas", "Patvirtintas", "Pristatytas", "Užbaigtas", "Atšauktas", "Atmestas"];
+const STATES = ["Sukurtas", "Patvirtintas", "Pristatytas", "Užbaigtas", "Atšauktas", "Atmestas", "Grąžintas"];
 const S = { Created: 0, Confirmed: 1, Delivered: 2 };
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +15,8 @@ const $ = (id) => document.getElementById(id);
 let provider, signer, account, contract, info, seller;
 let products = [];
 let orders = [];
+let deadlines = [];
+let now = 0n;
 let busy = false;
 let refreshPromise = null;
 let refreshAgain = false;
@@ -23,6 +25,14 @@ let dataErrorShown = false;
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "–");
 const eth = (wei) => `${formatEther(wei)} ETH`;
 const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
+const fmtDate = (ts) => new Date(Number(ts) * 1000).toLocaleString("lt-LT", { dateStyle: "short", timeStyle: "short" });
+
+function fmtLeft(sec) {
+  const d = sec / 86400n;
+  const h = (sec % 86400n) / 3600n;
+  const m = (sec % 3600n) / 60n;
+  return d > 0n ? `liko ${d} d. ${h} val.` : h > 0n ? `liko ${h} val. ${m} min.` : `liko ${m} min.`;
+}
 
 function showError(msg) {
   $("appError").textContent = msg;
@@ -176,6 +186,8 @@ async function loadData() {
     ]);
     products = await Promise.all([...Array(Number(productCount)).keys()].map((i) => contract.getProduct(i)));
     orders = await Promise.all([...Array(Number(orderCount)).keys()].map((i) => contract.getOrder(i)));
+    deadlines = await Promise.all(orders.map((_, i) => contract.deadlineOf(i)));
+    now = BigInt((await provider.getBlock("latest")).timestamp);
 
     $("contractBalance").textContent = eth(balance);
     $("myPending").textContent = eth(pending);
@@ -246,10 +258,19 @@ function renderOrders() {
           <td title="${o.buyer}">${short(o.buyer)}${same(o.buyer, account) ? '<span class="you">(jūs)</span>' : ""}</td>
           <td title="${o.courier}">${o.courier === ZeroAddress ? "–" : short(o.courier)}${same(o.courier, account) ? '<span class="you">(jūs)</span>' : ""}</td>
           <td><span class="state state-${state}">${STATES[state]}</span></td>
+          <td>${deadlineCell(deadlines[id])}</td>
           <td><div class="row-actions">${orderActions(o, id, state)}</div></td>
         </tr>`;
     })
     .join("");
+}
+
+const expired = (id) => deadlines[id] > 0n && now >= deadlines[id];
+
+function deadlineCell(d) {
+  if (!d) return '<span class="muted-text">–</span>';
+  const left = now >= d ? '<span class="overdue">baigėsi</span>' : `<small class="muted-text">${fmtLeft(d - now)}</small>`;
+  return `${fmtDate(d)}<br />${left}`;
 }
 
 function orderActions(o, id, state) {
@@ -274,6 +295,12 @@ function orderActions(o, id, state) {
   if (all || (state === S.Delivered && buyer)) {
     out.push(`<button class="btn primary small" data-action="receive" data-id="${id}">Patvirtinti gavimą</button>`);
   }
+  if (all || (state === S.Confirmed && buyer && expired(id))) {
+    out.push(`<button class="btn danger small" data-action="refund" data-id="${id}">Susigrąžinti pinigus</button>`);
+  }
+  if (all || (state === S.Delivered && isSeller() && expired(id))) {
+    out.push(`<button class="btn primary small" data-action="claim" data-id="${id}">Atsiimti be patvirtinimo</button>`);
+  }
   return out.join("") || '<span class="muted-text">–</span>';
 }
 
@@ -297,6 +324,7 @@ const ERRORS = {
   ZeroPrice: () => "kaina turi būti didesnė už 0.",
   NothingToWithdraw: () => "neturite priskirtų lėšų.",
   TransferFailed: () => "nepavyko pervesti lėšų.",
+  DeadlineNotReached: ([d]) => `terminas dar nesibaigė (baigsis ${fmtDate(d)}).`,
 };
 
 function findRevertData(e) {
@@ -375,6 +403,10 @@ function onAction(action, id) {
       return runTx(`Užsakymo #${id} pristatymas`, () => contract.markDelivered(id));
     case "receive":
       return runTx(`Užsakymo #${id} gavimo patvirtinimas`, () => contract.confirmReceipt(id));
+    case "refund":
+      return runTx(`Užsakymo #${id} pinigų grąžinimas`, () => contract.refundUndelivered(id));
+    case "claim":
+      return runTx(`Užsakymo #${id} mokėjimo atsiėmimas`, () => contract.claimPayment(id));
   }
 }
 

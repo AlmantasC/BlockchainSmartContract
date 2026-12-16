@@ -10,6 +10,7 @@
     "node": "hardhat node",
     "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
     "gas": "hardhat run scripts/gas-analysis.ts",
+    "time": "hardhat run scripts/skip-time.ts --network localhost",
     "dev": "vite frontend",
     "build:frontend": "vite build frontend"
   },
