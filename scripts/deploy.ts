@@ -5,7 +5,7 @@ import { network } from "hardhat";
 
 const { ethers, networkName } = await network.getOrCreate();
 
-// Vaidmenys pagal standartines Hardhat paskyras (npx hardhat node):
+// Vaidmenys pagal standartines Hardhat paskyras (npm run node):
 // #0 – pardavėjas (diegia sutartį), #1 – pirkėjas, #2 – kurjeris, #3 – pašalinis
 const [seller, buyer, courier, outsider] = await ethers.getSigners();
 

@@ -192,7 +192,7 @@ npm install
 npx hardhat test
 
 # 3. Vietinis mazgas – 1 terminalas, palikti veikti
-npx hardhat node
+npm run node
 
 # 4. Sutarties diegimas + pradinės prekės – 2 terminalas
 npm run deploy:local
@@ -219,7 +219,7 @@ paleistas iš naujo be diegimo), DApp parodo klaidą su nurodymu.
 
    (Arba DApp mygtukas **Perjungti tinklą** pasiūlo tinklą pridėti automatiškai.)
 2. *Import account* – importuoti 4 paskyras, kurių privačius raktus
-   `npx hardhat node` atspausdina paleidimo metu (Account #0–#3). Tai viešai
+   `npm run node` atspausdina paleidimo metu (Account #0–#3). Tai viešai
    žinomi testiniai raktai – **niekada nenaudoti tikrame tinkle**; į
    repozitoriją jie nekeliami.
 
@@ -232,7 +232,7 @@ paleistas iš naujo be diegimo), DApp parodo klaidą su nurodymu.
 
 ### Pradėti iš naujo nuo pradinės būsenos
 
-1. Sustabdyti `npx hardhat node` (Ctrl+C) ir paleisti iš naujo.
+1. Sustabdyti `npm run node` (Ctrl+C) ir paleisti iš naujo.
 2. `npm run deploy:local`.
 3. MetaMask → *Settings → Advanced → Clear activity tab data* (kiekvienai
    naudotai paskyrai), kitaip MetaMask naudos seną *nonce* ir transakcijos

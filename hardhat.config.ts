@@ -14,7 +14,7 @@ export default defineConfig({
     },
   },
   networks: {
-    // Vietinis mazgas, paleistas komanda `npx hardhat node`
+    // Vietinis mazgas, paleistas komanda `npm run node`
     // RPC: http://127.0.0.1:8545, chain ID: 31337
     localhost: {
       type: "http",
