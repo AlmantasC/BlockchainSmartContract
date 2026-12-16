@@ -340,12 +340,12 @@ ethers.js užklausų kešo (`cacheTimeout: -1`).
 
 **Rankinė patikra su tikra MetaMask** (atlikti prieš demonstraciją):
 
-- [ ] Prisijungimas, paskyra ir tinklas rodomi; kitame tinkle – įspėjimas
-- [ ] Pilna eiga: pirkėjas užsako → pardavėjas patvirtina → kurjeris pažymi → pirkėjas patvirtina → pardavėjas atsiima
-- [ ] Atšaukimas ir grąžinimas
-- [ ] Paskyros pakeitimas MetaMask – atsinaujina vaidmuo ir mygtukai
-- [ ] Transakcijos atmetimas MetaMask lange – rodoma žinutė, duomenys nepasikeičia
-- [ ] Neleistinas veiksmas su „Rodyti visus veiksmus“ – sutartis atmeta
+- [x] Prisijungimas, paskyra ir tinklas rodomi; kitame tinkle – įspėjimas
+- [x] Pilna eiga: pirkėjas užsako → pardavėjas patvirtina → kurjeris pažymi → pirkėjas patvirtina → pardavėjas atsiima
+- [x] Atšaukimas ir grąžinimas
+- [x] Paskyros pakeitimas MetaMask – atsinaujina vaidmuo ir mygtukai
+- [x] Transakcijos atmetimas MetaMask lange – rodoma žinutė, duomenys nepasikeičia
+- [x] Neleistinas veiksmas su „Rodyti visus veiksmus“ – sutartis atmeta
 
 ## Versijos
 
