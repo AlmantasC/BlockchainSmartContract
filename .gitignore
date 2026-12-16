@@ -31,7 +31,8 @@
 /snapshots
 
 # DApp: automatiškai generuojamas sutarties adresas ir ABI
-/frontend/src/contract.json
+/frontend/public/contract.json
+/frontend/dist
 
 # IDE / OS
 .vscode/

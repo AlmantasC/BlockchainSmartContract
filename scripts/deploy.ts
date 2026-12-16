@@ -28,11 +28,11 @@ const { chainId } = await ethers.provider.getNetwork();
 const artifact = JSON.parse(
   await readFile("artifacts/contracts/Marketplace.sol/Marketplace.json", "utf8"),
 );
+const info = JSON.stringify({ network: networkName, chainId: Number(chainId), address, abi: artifact.abi }, null, 2);
 await mkdir("deployments", { recursive: true });
-await writeFile(
-  `deployments/${networkName}.json`,
-  JSON.stringify({ network: networkName, chainId: Number(chainId), address, abi: artifact.abi }, null, 2),
-);
+await writeFile(`deployments/${networkName}.json`, info);
+await mkdir("frontend/public", { recursive: true });
+await writeFile("frontend/public/contract.json", info);
 
 console.log(`Tinklas:     ${networkName} (chain ID ${chainId})`);
 console.log(`Marketplace: ${address}`);
@@ -41,4 +41,4 @@ console.log(`Pirkėjas:    ${buyer.address}`);
 console.log(`Kurjeris:    ${courier.address}`);
 console.log(`Pašalinis:   ${outsider.address}`);
 console.log(`Prekių:      ${await marketplace.productCount()}`);
-console.log(`Išsaugota:   deployments/${networkName}.json`);
+console.log(`Išsaugota:   deployments/${networkName}.json, frontend/public/contract.json`);
