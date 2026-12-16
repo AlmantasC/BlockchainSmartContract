@@ -89,3 +89,97 @@ prieš piniginę.
   klaida tik apsunkintų sąsają.
 * **D6 (React).** Funkcinės naudos šiai apimčiai nėra; perrašymas padidintų
   pakeitimų kiekį ir apsunkintų v0.2 / v0.3 palyginimą.
+
+## Įgyvendinimas
+
+| Commit | Radiniai | Kas pakeista |
+|---|---|---|
+| `71e02ed` | – | Šios peržiūros išvados (prieš kodo pakeitimus) |
+| `bcbfe9d` | S1, S2 | `Order { buyer, state, updatedAt, courier, productId, amount }`; `DELIVERY_PERIOD = 7 d.`, `RECEIPT_PERIOD = 3 d.`; `refundUndelivered`, `claimPayment`, `deadlineOf`; būsena `Refunded`; klaida `DeadlineNotReached` |
+| `d28f759` | T1, T2 | [test/Timeouts.ts](../test/Timeouts.ts) (13), [test/Invariants.ts](../test/Invariants.ts) (1) |
+| `6f70ce7` | D1 | `runTx` etiketė ekranuojama |
+| `8712ac2` | D2–D5 | Formos patikra, *nonce* užuomina, `chainId` patikra, duomenų klaidos paslėpimas |
+| `96853d0` | S1 (DApp) | Stulpelis „Terminas“, mygtukai „Susigrąžinti pinigus“ / „Atsiimti be patvirtinimo“, `npm run time` |
+
+v0.2 testų failas [test/Marketplace.ts](../test/Marketplace.ts) **nepakeistas**
+(`git diff v0.2 v0.3 -- test/Marketplace.ts` tuščias) – tai bendras abiejų
+versijų palyginimo pagrindas.
+
+## Pasiūlymų teisingumo patikra
+
+* **S1 / T2 – testai.** 13 terminų testų: likus 1 s iki termino
+  (`setNextBlockTimestamp(deadline - 1)`) veiksmas atmetamas su
+  `DeadlineNotReached(deadline)`, lygiai termino momentu – leidžiamas; teisės
+  (tik pirkėjas / tik pardavėjas); po `refundUndelivered` / `claimPayment`
+  mokėjimas antrą kartą nepriskiriamas.
+* **S2 – atkuriamas matavimas** `npm run gas` abiejose versijose (lentelė
+  žemiau): `confirmOrder` −18 711 gas, `cancelOrder` −18 794 gas, kaip ir
+  prognozuota (vienas „0 → ne 0“ rašymas mažiau ≈ 22 100 − 5 000).
+* **T1 – testo jautrumo patikra (mutacija).** Laikinai pašalinus
+  `inState(Delivered)` iš `claimPayment` (mokėjimą galima priskirti antrą
+  kartą), invarianto testas krenta:
+  `AssertionError: expected 400000000000000000 to equal 500000000000000000`
+  (sutartyje 0.4 ETH, o užrakinta + priskirta – 0.5 ETH). Grąžinus kodą –
+  praeina. Pirmoji testo versija rado tik 19 sėkmingų veiksmų ir nepasiekė
+  visų būsenų – tai pataisyta (geresnis generatorius, pusė žingsnių
+  „vedami“), dabar 102 sėkmingi / 121 atmestas, pasiektos visos galutinės
+  būsenos.
+* **D1–D5 – atkuriami bandymai naršyklėje** (Chrome + Playwright, piniginė
+  imituojama Hardhat atrakintomis paskyromis; tas pats scenarijus paleistas
+  su v0.2 ir v0.3 `main.js`):
+
+| Bandymas | v0.2 | v0.3 |
+|---|---|---|
+| D1: prekė `<img src=x onerror=…>`, pirkėjas spaudžia „Užsakyti“ | **kodas įvykdytas** (`__xss = 6`, `<img>` būsenos juostoje) | neįvykdytas (`__xss = 0`), rodomas kaip tekstas |
+| D2: RPC nepasiekiamas → vėl veikia | klaidos juosta lieka | juosta paslepiama |
+| D3: kaina `-1` | „value out-of-bounds“ | „Kaina turi būti didesnė už 0.“ |
+| D3: kaina `0`, pavadinimas iš tarpų | atmeta sutartis (suprantama žinute) | sustabdoma prieš siunčiant |
+| D4: piniginė grąžina „Nonce too high“ | „could not coalesce error“ | paaiškinimas, ką daryti MetaMask |
+| D5: `contract.json` su `chainId` 11155111 | įspėjimo nėra | įspėjimas, sąsaja nerodoma |
+| Visas v0.2 DApp scenarijus (19 žingsnių) | praeina | praeina |
+| Terminų eiga su `npm run time` | – | per anksti – atmesta; po 8 d. grąžinimas ir atsiėmimas veikia |
+
+D4 klaidos forma imituota; tikros MetaMask klaidos tekstas gali skirtis, todėl
+atpažįstamas bet kuris klaidos laukas su žodžiu „nonce“. Tikroje MetaMask
+v0.3 dalis dar turi būti patikrinta rankiniu būdu (README 10 sk.).
+
+## v0.2 ir v0.3 palyginimas
+
+Pradinės sąlygos: švarus Hardhat tinklas (chain ID 31337), tos pačios
+paskyros, tas pats diegimo / gas scenarijus. v0.2 paleista atskirame
+`git worktree` iš branch `v0.2` (commit `454bcdb`).
+
+| Matas | v0.2 | v0.3 |
+|---|---|---|
+| `test/Marketplace.ts` (tie patys 31 testai) | 31 passing | 31 passing |
+| Visi testai | 31 | 45 (+13 terminų, +1 invarianto) |
+| Sutarties diegimas, gas | 1 300 736 | 1 589 849 (+22 %) |
+| `confirmOrder`, gas | 72 853 | 54 142 (−26 %) |
+| `cancelOrder`, gas | 75 078 | 56 284 (−25 %) |
+| Pilna sėkminga eiga (užsakymas → gavimas), gas | 267 403 | 245 604 (−8 %) |
+| Lėšos užrakinamos neribotai, jei kurjeris / pirkėjas neveikia | taip | ne (7 d. / 3 d.) |
+| XSS per prekės pavadinimą | yra | nėra |
+
+### Išvada
+
+**Pagerėjo:**
+* lėšos nebegali likti užrakintos neribotai – abu „neveikiančio dalyvio“
+  atvejai turi išeitį, patikrinta ribiniais testais;
+* XSS spraga DApp pašalinta;
+* klaidų pranešimai suprantamesni (neigiama kaina, *nonce*, kitas tinklas,
+  mazgo atsigavimas);
+* dažniausi būsenos keitimai pigesni (`confirmOrder`, `cancelOrder` ~25 %,
+  visa eiga −8 %);
+* testai stipresni: invarianto testas tikrina visą būseną po kiekvieno
+  atmesto veiksmo ir pagauna įterptą klaidą.
+
+**Nepasikeitė:** visi 31 v0.2 testai praeina be pakeitimų; pagrindinis
+scenarijus, teisės ir *pull payment* modelis tie patys.
+
+**Pablogėjo / kompromisai:**
+* diegimas brangesnis 22 %, `markDelivered` +374, `withdraw` +67 gas;
+* `claimPayment` perkelia dalį pasitikėjimo: jei kurjeris neteisingai
+  pažymi pristatymą ir pirkėjas per 3 d. nereaguoja, pinigai atitenka
+  pardavėjui (v0.2 be pirkėjo patvirtinimo pardavėjas negaudavo nieko);
+* sutartis ir sąsaja sudėtingesnės (nauja būsena, du nauji veiksmai, laiko
+  logika).

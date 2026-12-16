@@ -22,8 +22,8 @@ kiekvienas būsenos pokytis užregistruojamas įvykiu (*event*).
 
 | Dalyvis | Kas tai | Ką gali daryti |
 |---|---|---|
-| **Pardavėjas** (*seller*) | Sutartį įdiegusi paskyra | Skelbti prekes ir kainas; patvirtinti užsakymą ir paskirti kurjerį; atmesti užsakymą; atsiimti už įvykdytus užsakymus priklausančias lėšas |
-| **Pirkėjas** (*buyer*) | Bet kuri paskyra, išskyrus pardavėją | Užsakyti prekę ir sumokėti; atšaukti dar nepatvirtintą užsakymą; patvirtinti prekės gavimą; atsiimti grąžintas lėšas |
+| **Pardavėjas** (*seller*) | Sutartį įdiegusi paskyra | Skelbti prekes ir kainas; patvirtinti užsakymą ir paskirti kurjerį; atmesti užsakymą; **pasibaigus gavimo terminui** gauti mokėjimą be pirkėjo patvirtinimo; atsiimti priklausančias lėšas |
+| **Pirkėjas** (*buyer*) | Bet kuri paskyra, išskyrus pardavėją | Užsakyti prekę ir sumokėti; atšaukti dar nepatvirtintą užsakymą; patvirtinti prekės gavimą; **pasibaigus pristatymo terminui** susigrąžinti pinigus; atsiimti grąžintas lėšas |
 | **Kurjeris** (*courier*) | Pardavėjo konkrečiam užsakymui paskirta paskyra | Pažymėti, kad *jam paskirtas* užsakymas pristatytas |
 | Pašalinis | Bet kuri kita paskyra | Tik skaityti duomenis; visi būseną keičiantys veiksmai atmetami |
 
@@ -37,8 +37,10 @@ užsakymo pirkėjas.
                  confirmOrder(courier)          markDelivered()          confirmReceipt()
    ┌─────────┐  ───────────────────────► ┌───────────┐ ─────────────► ┌───────────┐ ─────────────► ┌───────────┐
    │ Created │                           │ Confirmed │                │ Delivered │                │ Completed │
-   └─────────┘                           └───────────┘                └───────────┘                └───────────┘
-      │    │
+   └─────────┘                           └───────────┘                └───────────┘ ─────────────► └───────────┘
+      │    │                                   │                          claimPayment()
+      │    │                                   │                          (pardavėjas, po 3 d.)
+      │    │                                   └── refundUndelivered() (pirkėjas, po 7 d.) ──► Refunded
       │    └── cancelOrder() (pirkėjas) ──► Cancelled
       └─────── rejectOrder() (pardavėjas) ─► Rejected
 ```
@@ -51,6 +53,13 @@ užsakymo pirkėjas.
 | `Completed` | Pirkėjas patvirtino gavimą (**galutinė**) | Priskirti pardavėjui, atsiimami `withdraw()` |
 | `Cancelled` | Pirkėjas atšaukė iki patvirtinimo (**galutinė**) | Priskirti pirkėjui, atsiimami `withdraw()` |
 | `Rejected` | Pardavėjas atmetė iki patvirtinimo (**galutinė**) | Priskirti pirkėjui, atsiimami `withdraw()` |
+| `Refunded` | Kurjeris nepristatė per 7 d., pirkėjas susigrąžino (**galutinė**, v0.3) | Priskirti pirkėjui, atsiimami `withdraw()` |
+
+**Terminai (v0.3).** Kiekvienas užsakymas saugo paskutinio būsenos pokyčio
+laiką (`updatedAt`, bloko laikas). Jei užsakymas `Confirmed` ilgiau nei
+`DELIVERY_PERIOD = 7 d.`, pirkėjas gali susigrąžinti pinigus; jei `Delivered`
+ilgiau nei `RECEIPT_PERIOD = 3 d.`, pardavėjas gali gauti mokėjimą be pirkėjo
+patvirtinimo. Iki termino veiksmas atmetamas klaida `DeadlineNotReached`.
 
 Iš galutinės būsenos pereiti niekur negalima, todėl to paties užsakymo
 mokėjimas negali būti priskirtas antrą kartą.
@@ -67,10 +76,13 @@ mokėjimas negali būti priskirtas antrą kartą.
 | 6 | Atšaukimas | `cancelOrder(orderId)` | to užsakymo pirkėjas | būsena `Created`; suma priskiriama pirkėjui |
 | 7 | Atmetimas | `rejectOrder(orderId)` | pardavėjas | būsena `Created`; suma priskiriama pirkėjui |
 | 8 | Lėšų atsiėmimas | `withdraw()` | bet kas, kam priskirta lėšų | priskirta suma > 0 |
+| 9 | Grąžinimas, kai nepristatyta laiku | `refundUndelivered(orderId)` | to užsakymo pirkėjas | būsena `Confirmed`; praėjo 7 d. nuo patvirtinimo; suma priskiriama pirkėjui |
+| 10 | Mokėjimas, kai pirkėjas nereaguoja | `claimPayment(orderId)` | pardavėjas | būsena `Delivered`; praėjo 3 d. nuo pristatymo; suma priskiriama pardavėjui |
 | – | Prekės išjungimas / įjungimas | `setProductActive(productId, active)` | pardavėjas | prekė egzistuoja |
 
 Skaitymo funkcijos: `seller()`, `productCount()`, `orderCount()`,
-`getProduct(id)`, `getOrder(id)`, `pendingWithdrawals(address)`.
+`getProduct(id)`, `getOrder(id)`, `pendingWithdrawals(address)`,
+`deadlineOf(id)` (aktyvus terminas arba 0), `DELIVERY_PERIOD`, `RECEIPT_PERIOD`.
 
 **Mokėjimo suma.** Priimama tik tiksliai prekės kaina wei vienetais (kaina
 užfiksuojama užsakyme, todėl vėlesnis kainos pakeitimas jau sudarytų užsakymų
@@ -111,16 +123,27 @@ sequenceDiagram
         Note over SC: Rejected,<br/>pending[pirkėjas] += price
         B->>SC: withdraw()
         SC-->>B: grąžinami ETH
-    else Sėkminga eiga
+    else Pardavėjas patvirtina
         S->>SC: confirmOrder(orderId, courier)
         Note over SC: Confirmed
         SC-->>C: event OrderConfirmed
-        C->>SC: markDelivered(orderId)
-        Note over SC: Delivered
-        B->>SC: confirmReceipt(orderId)
-        Note over SC: Completed,<br/>pending[pardavėjas] += price
-        S->>SC: withdraw()
-        SC-->>S: išmokami ETH
+        alt Kurjeris nepristato per 7 d.
+            B->>SC: refundUndelivered(orderId)
+            Note over SC: Refunded,<br/>pending[pirkėjas] += price
+            B->>SC: withdraw()
+            SC-->>B: grąžinami ETH
+        else Kurjeris pristato
+            C->>SC: markDelivered(orderId)
+            Note over SC: Delivered
+            alt Pirkėjas patvirtina gavimą
+                B->>SC: confirmReceipt(orderId)
+            else Pirkėjas nereaguoja 3 d.
+                S->>SC: claimPayment(orderId)
+            end
+            Note over SC: Completed,<br/>pending[pardavėjas] += price
+            S->>SC: withdraw()
+            SC-->>S: išmokami ETH
+        end
     end
 ```
 
@@ -137,6 +160,9 @@ Toliau galimos trys šakos:
 * **Sėkminga eiga** – pardavėjas patvirtina užsakymą ir paskiria kurjerį;
   tik tas kurjeris gali pažymėti pristatymą; tik pirkėjas gali patvirtinti
   gavimą. Tada suma priskiriama pardavėjui ir jis ją atsiima.
+* **Terminai (v0.3)** – jei kurjeris per 7 d. nepažymi pristatymo, pirkėjas
+  susigrąžina pinigus; jei pirkėjas per 3 d. po pristatymo nepatvirtina
+  gavimo, pardavėjas gauna mokėjimą be jo patvirtinimo.
 
 ## 6. Ką užtikrina sutartis ir kokios lieka prielaidos
 
@@ -162,13 +188,19 @@ Toliau galimos trys šakos:
 * **Jei dalyvis neatlieka savo veiksmo:**
   * pardavėjas nepatvirtina užsakymo → pirkėjas bet kada gali atšaukti ir
     atgauti pinigus (neprarandama nieko);
-  * kurjeris nepažymi pristatymo → užsakymas lieka `Confirmed`, pinigai
-    užrakinti; atšaukti nebegalima;
-  * pirkėjas nepatvirtina gavimo → užsakymas lieka `Delivered`, pardavėjas
-    negauna pinigų.
+  * kurjeris nepažymi pristatymo → po 7 d. pirkėjas gali susigrąžinti
+    pinigus (`refundUndelivered`); kol pirkėjas to nepadarė, pavėlavęs
+    kurjeris dar gali pažymėti pristatymą;
+  * pirkėjas nepatvirtina gavimo → po 3 d. pardavėjas gali gauti mokėjimą
+    (`claimPayment`).
 
-  Paskutiniai du atvejai yra pagrindinio modelio riba: be terminų ar ginčų
-  sprendimo lėšos gali likti užrakintos neribotai. Tai galimas išplėtimas.
+  v0.2 šiais dviem atvejais lėšos likdavo užrakintos neribotai; terminai
+  pridėti v0.3 po DI peržiūros ([docs/ai-review.md](docs/ai-review.md), S1).
+* **Terminai perkelia dalį pasitikėjimo.** Jei kurjeris pažymi pristatymą
+  neatvežęs prekės, o pirkėjas per 3 d. nereaguoja, pardavėjas gauna
+  pinigus. Pirkėjas turi stebėti užsakymą; ginčų sprendimo (arbitro) sutartis
+  neturi. Laikas imamas iš bloko (`block.timestamp`), kurį bloko kūrėjas gali
+  paslinkti keliomis sekundėmis – dienų skalės terminams tai nereikšminga.
 * Kurjerio atlygis už pristatymą sutartyje neapskaitomas (laikoma, kad
   pardavėjas su kurjeriu atsiskaito ne grandinėje).
 * Prekės aprašas saugomas tik kaip tekstas; atsargų kiekis nesekamas –
@@ -199,6 +231,9 @@ npm run deploy:local
 
 # 5. DApp – 2 terminalas, atidaryti http://localhost:5173
 npm run dev
+
+# Terminų demonstracijai: prasukti mazgo laiką 8 d. (DAYS=2 npm run time – kitas kiekis)
+npm run time
 ```
 
 ### Kaip DApp gauna sutarties adresą ir ABI
@@ -246,7 +281,7 @@ paleistas iš naujo be diegimo), DApp parodo klaidą su nurodymu.
 | GUI veiksmas | Kas mato | Sutarties funkcija |
 |---|---|---|
 | **Prisijungti su MetaMask** | visi | `eth_requestAccounts` (piniginė) |
-| Prekių sąrašas, užsakymų lentelė, balansai | prisijungę | `productCount`, `getProduct`, `orderCount`, `getOrder`, `pendingWithdrawals`, `seller` (skaitymas, `eth_call`) |
+| Prekių sąrašas, užsakymų lentelė, terminai, balansai | prisijungę | `productCount`, `getProduct`, `orderCount`, `getOrder`, `deadlineOf`, `pendingWithdrawals`, `seller` (skaitymas, `eth_call`) |
 | **Užsakyti** (prekės kortelė) | ne pardavėjas | `placeOrder(productId)` + `value = price` |
 | **Paskelbti** (forma „Nauja prekė“) | pardavėjas | `listProduct(name, price)` |
 | **Išjungti / Įjungti** (prekės kortelė) | pardavėjas | `setProductActive(productId, active)` |
@@ -255,6 +290,8 @@ paleistas iš naujo be diegimo), DApp parodo klaidą su nurodymu.
 | **Atšaukti** | to užsakymo pirkėjas, *Sukurtas* | `cancelOrder(orderId)` |
 | **Pažymėti pristatytą** | paskirtas kurjeris, *Patvirtintas* | `markDelivered(orderId)` |
 | **Patvirtinti gavimą** | to užsakymo pirkėjas, *Pristatytas* | `confirmReceipt(orderId)` |
+| **Susigrąžinti pinigus** | to užsakymo pirkėjas, *Patvirtintas*, terminas baigėsi | `refundUndelivered(orderId)` |
+| **Atsiimti be patvirtinimo** | pardavėjas, *Pristatytas*, terminas baigėsi | `claimPayment(orderId)` |
 | **Atsiimti** (Mano priskirtos lėšos) | kas turi lėšų | `withdraw()` |
 
 Mygtukai rodomi pagal paskyros vaidmenį ir užsakymo būseną, bet tai tik
@@ -281,6 +318,13 @@ veiksmus“** matomi visi mygtukai, todėl galima pabandyti neleistiną veiksmą
   neatsidaro, nes klaida aptinkama jau `eth_estimateGas` metu.
 * **Atnaujinimas.** Duomenys perskaitomi po kiekvienos transakcijos ir
   kiekvieno naujo bloko, todėl matomi ir kitų dalyvių veiksmai.
+* **Terminai (v0.3).** Stulpelyje „Terminas“ rodoma aktyvaus termino data ir
+  kiek liko arba „baigėsi“. Lyginama su paskutinio bloko laiku (ne
+  kompiuterio laikrodžiu), todėl veikia ir prasukus laiką `npm run time`.
+* **Formos ir klaidos (v0.3).** Neigiama / nulinė kaina ir tuščias
+  pavadinimas sustabdomi prieš siunčiant; *nonce* klaida paaiškinama;
+  `contract.json` kito tinklo atveju rodomas įspėjimas; duomenų skaitymo
+  klaida paslepiama, kai mazgas vėl pasiekiamas.
 
 ### Ekranvaizdžiai
 
@@ -289,6 +333,7 @@ veiksmus“** matomi visi mygtukai, todėl galima pabandyti neleistiną veiksmą
 | Prieš prisijungiant ![](docs/screenshots/01-prisijungimas.png) | Pirkėjas: užsakymas ir atšaukimas ![](docs/screenshots/02-pirkejas.png) |
 | Pardavėjas: patvirtinimas, nauja prekė ![](docs/screenshots/03-pardavejas.png) | Neleistinas veiksmas atmestas sutarties ![](docs/screenshots/04-neleistinas-veiksmas.png) |
 | Užbaigta eiga, lėšos atsiimtos ![](docs/screenshots/05-uzbaigta.png) | Mobilus vaizdas ![](docs/screenshots/06-mobilus.png) |
+| Terminai: prasukus 8 d. – „baigėsi“, mygtukas „Susigrąžinti pinigus“ ![](docs/screenshots/07-terminai.png) | |
 
 ## 9. Projekto struktūra
 
@@ -297,7 +342,11 @@ contracts/Marketplace.sol              išmanioji sutartis
 contracts/test/ReentrantBuyer.sol      pagalbinė sutartis reentrancy testui
 scripts/deploy.ts                      diegimas + pradiniai duomenys
 scripts/gas-analysis.ts                gas sąnaudų analizė
-test/Marketplace.ts                    automatiniai testai (mocha + chai + ethers)
+scripts/skip-time.ts                   vietinio mazgo laiko prasukimas (terminams)
+test/Marketplace.ts                    pagrindiniai testai (v0.2, nepakeisti)
+test/Timeouts.ts                       terminų testai (v0.3)
+test/Invariants.ts                     atsitiktinės veiksmų sekos invarianto testas (v0.3)
+docs/ai-review.md                      DI peržiūra, sprendimai, v0.2 / v0.3 palyginimas
 frontend/index.html                    DApp sąsaja
 frontend/src/main.js                   DApp logika (ethers.js + MetaMask)
 frontend/src/style.css                 stiliai
@@ -308,7 +357,7 @@ hardhat.config.ts                      Hardhat konfigūracija
 
 ### Automatiniai sutarties testai
 
-`npx hardhat test` – **31 passing**:
+`npx hardhat test` – **45 passing** (31 v0.2 + 14 v0.3):
 
 | Grupė | Kas tikrinama |
 |---|---|
@@ -319,6 +368,8 @@ hardhat.config.ts                      Hardhat konfigūracija
 | Veiksmų tvarka ir pakartojimai | etapų praleidimas, dvigubas patvirtinimas / pristatymas / atšaukimas, veiksmai po galutinės būsenos |
 | Atšaukimas ir atmetimas | pirkėjo atšaukimas ir pardavėjo atmetimas su grąžinimu, draudimas atšaukti po patvirtinimo |
 | Lėšų apskaita | keli užsakymai: balansas = užrakinta + priskirta; dvigubas išmokėjimas neįmanomas; reentrancy į `withdraw` nepavyksta; jei gavėjas atmeta ETH, lėšos lieka priskirtos |
+| Terminai (v0.3) | 7 d. / 3 d. terminai, `updatedAt` ir `deadlineOf`; likus 1 s – atmesta, termino momentu – leidžiama; tik pirkėjas grąžina, tik pardavėjas atsiima; pavėlavęs kurjeris dar gali pristatyti; po grąžinimo / atsiėmimo mokėjimas nepriskiriamas antrą kartą |
+| Invariantas (v0.3) | 250 atsitiktinių (fiksuota sėkla) veiksmų iš 6 paskyrų su laiko prasukimu: po kiekvieno žingsnio balansas = užrakinta + priskirta; po kiekvieno atmesto veiksmo visa būsena (užsakymai, priskirtos lėšos, prekės, balansas) nepakito; pasiekiamos visos galutinės būsenos |
 
 Kiekviename neleistino veiksmo teste papildomai tikrinama, kad būsena ir
 apskaita nepasikeitė.
@@ -347,6 +398,12 @@ ethers.js užklausų kešo (`cacheTimeout: -1`).
 - [x] Paskyros pakeitimas MetaMask – atsinaujina vaidmuo ir mygtukai
 - [x] Transakcijos atmetimas MetaMask lange – rodoma žinutė, duomenys nepasikeičia
 - [x] Neleistinas veiksmas su „Rodyti visus veiksmus“ – sutartis atmeta
+- [ ] v0.3: `npm run time` → pirkėjas mato „Susigrąžinti pinigus“ ir atgauna pinigus
+- [ ] v0.3: `npm run time` → pardavėjas mato „Atsiimti be patvirtinimo“
+- [ ] v0.3: prekė su HTML pavadinimu rodoma kaip tekstas, nieko neįvykdo
+
+v0.3 terminų eiga, XSS ir klaidų pranešimai patikrinti ta pačia
+automatizuota naršykle (rezultatai – [docs/ai-review.md](docs/ai-review.md)).
 
 ## 11. Transakcijų ir gas sąnaudų analizė
 
@@ -358,8 +415,9 @@ iš patvirtintų transakcijų kvitų (`tx.wait()`), ne iš gas limit. Abiem
 būdais gauti identiški `gasUsed`.
 
 * Tinklas: Hardhat (EDR), chain ID 31337, hardfork Cancun
-* Kodas: `Marketplace.sol` nepakitusi nuo v0.1 (commit `818b434`),
-  solc 0.8.28, optimizatorius 200 runs
+* Kodas: lentelėje – v0.2 (`Marketplace.sol` nepakitusi nuo v0.1, commit
+  `818b434`), solc 0.8.28, optimizatorius 200 runs; v0.3 palyginimas –
+  skyriaus pabaigoje
 * Paskyros: #0 pardavėjas, #1 pirkėjas, #2 kurjeris, #3 antras pirkėjas
 * Sutarties diegimas: **1 300 736** gas
 
@@ -446,15 +504,38 @@ mazgas. Ta pati funkcija kaip transakcija kainuotų ~35 000 gas (iš jų
 rezultatą turi pakartoti ir išsaugoti visi tinklo mazgai. DApp visus
 duomenis (prekes, užsakymus, balansus) skaito būtent per `eth_call`.
 
+### v0.3 pokytis (tas pats skriptas, tos pačios sąlygos)
+
+| Veiksmas | v0.2 | v0.3 | Skirtumas |
+|---|---:|---:|---:|
+| Sutarties diegimas | 1 300 736 | 1 589 849 | +289 113 |
+| `placeOrder` (#3) | 103 709 | 101 957 | −1 752 |
+| `confirmOrder` | 72 853 | 54 142 | **−18 711** |
+| `markDelivered` | 32 936 | 33 310 | +374 |
+| `confirmReceipt` (#6) | 57 905 | 56 195 | −1 710 |
+| `cancelOrder` | 75 078 | 56 284 | **−18 794** |
+| `withdraw` | 29 956 | 30 023 | +67 |
+| Pilna eiga (#3–#6) | 267 403 | 245 604 | −21 799 (−8 %) |
+
+`state` v0.3 laikomas tame pačiame slot'e kaip `buyer` (ir naujas
+`updatedAt`), todėl būsenos keitimas visada yra „ne 0 → ne 0“ (~5 000), o ne
+naujo slot'o užpildymas (~22 100). Diegimas brangesnis dėl naujų funkcijų
+(terminai, `deadlineOf`), `markDelivered` – nes papildomai rašomas laikas.
+Plačiau – [docs/ai-review.md](docs/ai-review.md).
+
 ## Versijos
 
 * **v0.1** – modelio aprašymas, sekų diagrama, sutartis, diegimo scenarijus,
   pirmieji testai (12).
 * **v0.2** – DApp su MetaMask, išplėsti testai (31), paleidimo instrukcijos.
-* v0.3 – DI peržiūra ir palyginimas su v0.2 *(planuojama)*.
+* **v0.3** – DI peržiūra ([docs/ai-review.md](docs/ai-review.md)): terminai
+  ir grąžinimas, sutankinta `Order` struktūra, XSS ir klaidų pranešimų
+  pataisymai, terminų ir invarianto testai (45), palyginimas su v0.2.
 
 ## DI naudojimo atskleidimas
 
 Kuriant v0.1 ir v0.2 naudotas Claude Code (modelis Claude Opus 5.5)
 projekto struktūrai, sutarties, testų, DApp ir dokumentacijos juodraščiams.
-Visas kodas peržiūrėtas, paleistas ir patikrintas testais.
+Visas kodas peržiūrėtas, paleistas ir patikrintas testais. v0.3 DI peržiūros
+žurnalas, priimti ir atmesti pasiūlymai bei jų patikra –
+[docs/ai-review.md](docs/ai-review.md).
