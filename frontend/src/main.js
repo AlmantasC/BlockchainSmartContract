@@ -314,8 +314,9 @@ function setTx(kind, html) {
   el.innerHTML = html;
 }
 
-async function runTx(label, send) {
+async function runTx(rawLabel, send) {
   if (busy) return;
+  const label = escapeHtml(rawLabel);
   busy = true;
   render();
   setTx("pending", `<span><b>${label}</b>: patvirtinkite transakciją MetaMask piniginėje…</span>`);
