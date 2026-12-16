@@ -36,3 +36,6 @@
 # IDE / OS
 .vscode/
 .DS_Store
+
+# Diegimo rezultatai (adresas + ABI), generuojami scripts/deploy.ts
+/deployments
