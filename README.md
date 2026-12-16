@@ -296,6 +296,7 @@ veiksmus“** matomi visi mygtukai, todėl galima pabandyti neleistiną veiksmą
 contracts/Marketplace.sol              išmanioji sutartis
 contracts/test/ReentrantBuyer.sol      pagalbinė sutartis reentrancy testui
 scripts/deploy.ts                      diegimas + pradiniai duomenys
+scripts/gas-analysis.ts                gas sąnaudų analizė
 test/Marketplace.ts                    automatiniai testai (mocha + chai + ethers)
 frontend/index.html                    DApp sąsaja
 frontend/src/main.js                   DApp logika (ethers.js + MetaMask)
@@ -346,6 +347,104 @@ ethers.js užklausų kešo (`cacheTimeout: -1`).
 - [x] Paskyros pakeitimas MetaMask – atsinaujina vaidmuo ir mygtukai
 - [x] Transakcijos atmetimas MetaMask lange – rodoma žinutė, duomenys nepasikeičia
 - [x] Neleistinas veiksmas su „Rodyti visus veiksmus“ – sutartis atmeta
+
+## 11. Transakcijų ir gas sąnaudų analizė
+
+**Kaip atkartoti:** `npm run gas` (atskiras švarus Hardhat tinklas) arba
+`npm run gas -- --network localhost` (prieš veikiantį `npm run node`).
+Skriptas [scripts/gas-analysis.ts](scripts/gas-analysis.ts) įdiegia naują
+sutartį ir prasuka fiksuotą scenarijų; `gasUsed` ir `effectiveGasPrice` imami
+iš patvirtintų transakcijų kvitų (`tx.wait()`), ne iš gas limit. Abiem
+būdais gauti identiški `gasUsed`.
+
+* Tinklas: Hardhat (EDR), chain ID 31337, hardfork Cancun
+* Kodas: `Marketplace.sol` nepakitusi nuo v0.1 (commit `818b434`),
+  solc 0.8.28, optimizatorius 200 runs
+* Paskyros: #0 pardavėjas, #1 pirkėjas, #2 kurjeris, #3 antras pirkėjas
+* Sutarties diegimas: **1 300 736** gas
+
+| # | Veiksmas / funkcija | Ką keičia saugykloje | gasUsed |
+|---|---|---|---:|
+| 1 | `listProduct("Ausinės", 0.1 ETH)` | `_products` ilgis 0→1, name (1 slot), price, active | 114 025 |
+| 2 | `listProduct(63 B pavadinimas, 0.1 ETH)` | `_products` ilgis 1→2, name (ilgis + 2 duomenų slot'ai), price, active | 142 362 |
+| 3 | `placeOrder(0)` + 0.1 ETH | `_orders` ilgis 0→1, buyer, amount; productId, state, courier lieka 0 | 103 709 |
+| 4 | `confirmOrder(0, courier)` | courier 0→adresas, state 0→1 | 72 853 |
+| 5 | `markDelivered(0)` | state 1→2 | 32 936 |
+| 6 | `confirmReceipt(0)` | state 2→3, `pendingWithdrawals[seller]` 0→0.1 | 57 905 |
+| 7 | `placeOrder(0)` + 0.1 ETH | `_orders` ilgis 1→2, buyer, amount | 86 609 |
+| 8 | `confirmReceipt(1)` | state 2→3, `pendingWithdrawals[seller]` 0.1→0.2 | 40 817 |
+| 9 | `placeOrder(1)` + 0.1 ETH | `_orders` ilgis 2→3, buyer, amount, productId = 1 | 106 521 |
+| 10 | `cancelOrder(2)` | state 0→4, `pendingWithdrawals[buyer]` 0→0.1 | 75 078 |
+| 11 | `withdraw()` – pardavėjas | `pendingWithdrawals[seller]` 0.2→0, ETH pervedimas | 29 956 |
+| 12 | `withdraw()` – pirkėjas | `pendingWithdrawals[buyer]` 0.1→0, ETH pervedimas | 29 956 |
+
+### Kodėl skiriasi
+
+Kiekviena transakcija moka bazinius 21 000 gas ir calldata kainą (4 gas už
+nulinį, 16 už nenulinį baitą). Didžiąją likusios dalies lemia `SSTORE`:
+slot'as 0→ne 0 kainuoja ~22 100 gas, ne 0→ne 0 ~5 000, 0→0 ~2 200, o
+ne 0→0 grąžina dalį gas (*refund* 4 800).
+
+* **Tas pats veiksmas, skirtinga kaina.** `placeOrder` #3 ir #7 skiriasi
+  17 100 = 22 100 − 5 000: pirmą kartą masyvo ilgis keičiamas iš 0, antrą –
+  iš 1. #9 brangesnis už #7 per 19 912: `productId = 1` rašomas į tuščią
+  slot'ą (0→ne 0), o produktui #0 įrašoma tik nulis (+12 gas – calldata
+  nenulinis baitas).
+* **`confirmReceipt`** #6 ir #8 skiriasi 17 088: pirmą kartą pardavėjo
+  `pendingWithdrawals` keičiamas iš 0, antrą – jau iš 0.1 ETH.
+* **`cancelOrder`** (#10) brangesnis už `confirmReceipt` (#6) per 17 173,
+  nes būsena keičiama iš `Created = 0` (0→ne 0), o ne 2→3.
+* **`confirmOrder`** rašo du tuščius slot'us (courier ir state), todėl
+  brangesnis už `markDelivered`, kuris keičia tik vieną jau nenulinį
+  slot'ą – pigiausias būseną keičiantis veiksmas.
+* **`listProduct`** su 63 baitų pavadinimu: `string` ilgesnis nei 31 baitas
+  saugomas atskiruose slot'uose (2 papildomi × ~22 100), nors masyvo ilgio
+  keitimas antrą kartą pigesnis.
+* **`withdraw`** abiem atvejais vienodas: nulinamas slot'as (*refund*) ir
+  ETH pervedamas vidiniu `call` (~9 000 gas už pervedimą su verte).
+* **Pastebėjimas optimizavimui (nepamatuota):** `state` (1 baitas)
+  `Order` struktūroje užima atskirą slot'ą. Perkėlus jį šalia `buyer` ar
+  `courier` adreso, `confirmOrder` ir `cancelOrder` metu nereikėtų rašyti
+  naujo tuščio slot'o.
+
+### Mokestis ir pervedama suma (`placeOrder`, #3)
+
+```
+gasUsed × effectiveGasPrice = 103 709 × 747 393 015 wei
+                            = 77 511 382 192 635 wei ≈ 0.0000775 ETH   (mokestis tinklui)
+value                       = 0.1 ETH                                  (prekės kaina → sutartis)
+pirkėjas iš viso netenka    = 0.100077511382192635 ETH
+```
+
+Mokestis atitenka tinklui (bazinis mokestis sudeginamas, *priority fee* –
+bloko kūrėjui), o `value` – sutarčiai ir lieka joje užrakintas. Pas
+`withdraw` `value = 0`: ETH išmoka sutartis vidiniu pervedimu, todėl ji
+nematoma transakcijos `value` lauke.
+
+`effectiveGasPrice` per scenarijų mažėjo (0.97 → 0.17 gwei), nes Hardhat
+taiko EIP-1559: kai blokai mažiau nei pusiau pilni (čia po 1 transakciją),
+bazinis mokestis kiekviename bloke mažėja iki 12,5 %. Todėl veiksmus verta
+lyginti pagal `gasUsed`, o ne pagal mokestį ETH.
+
+### Skaitymas per `eth_call` (`getOrder(0)`)
+
+```
+rezultatas: state=3, buyer=0x7099…79C8, amount=0.1 ETH
+blokas prieš/po:          15 / 15
+pirkėjo nonce prieš/po:   5 / 5
+pirkėjo balansas pasikeitė: false
+gas, jei tai būtų transakcija (estimateGas): 34 969
+```
+
+`eth_call` mazgas įvykdo lokaliai ant naujausios būsenos kopijos ir grąžina
+rezultatą, bet nieko neįrašo: nėra pasirašytos transakcijos, ji nepatenka į
+bloką, nekeičia nonce ir būsenos, todėl jai nereikia tinklo sutarimo ir
+nemokamas mokestis – skaičiavimo kaštus patiria tik užklausą aptarnaujantis
+mazgas. Ta pati funkcija kaip transakcija kainuotų ~35 000 gas (iš jų
+21 000 bazinių). Būseną keičianti transakcija (pvz. `markDelivered`,
+32 936 gas) turi būti pasirašyta, įtraukta į bloką ir apmokėta, nes jos
+rezultatą turi pakartoti ir išsaugoti visi tinklo mazgai. DApp visus
+duomenis (prekes, užsakymus, balansus) skaito būtent per `eth_call`.
 
 ## Versijos
 
