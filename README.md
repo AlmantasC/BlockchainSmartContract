@@ -398,9 +398,9 @@ ethers.js užklausų kešo (`cacheTimeout: -1`).
 - [x] Paskyros pakeitimas MetaMask – atsinaujina vaidmuo ir mygtukai
 - [x] Transakcijos atmetimas MetaMask lange – rodoma žinutė, duomenys nepasikeičia
 - [x] Neleistinas veiksmas su „Rodyti visus veiksmus“ – sutartis atmeta
-- [ ] v0.3: `npm run time` → pirkėjas mato „Susigrąžinti pinigus“ ir atgauna pinigus
-- [ ] v0.3: `npm run time` → pardavėjas mato „Atsiimti be patvirtinimo“
-- [ ] v0.3: prekė su HTML pavadinimu rodoma kaip tekstas, nieko neįvykdo
+- [x] v0.3: `npm run time` → pirkėjas mato „Susigrąžinti pinigus“ ir atgauna pinigus
+- [x] v0.3: `npm run time` → pardavėjas mato „Atsiimti be patvirtinimo“
+- [x] v0.3: prekė su HTML pavadinimu rodoma kaip tekstas, nieko neįvykdo
 
 v0.3 terminų eiga, XSS ir klaidų pranešimai patikrinti ta pačia
 automatizuota naršykle (rezultatai – [docs/ai-review.md](docs/ai-review.md)).
