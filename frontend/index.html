@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Marketplace DApp</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Marketplace <span>DApp</span></div>
+    <div class="wallet">
+      <span id="networkBadge" class="badge muted">Tinklas: –</span>
+      <span id="accountBadge" class="badge muted">Neprisijungta</span>
+      <span id="roleBadge" class="badge role hidden"></span>
+      <button id="connectBtn" class="btn primary">Prisijungti su MetaMask</button>
+    </div>
+  </header>
+
+  <div id="networkWarning" class="banner error hidden">
+    <span>Netinkamas tinklas. Reikia <b>Hardhat Local</b> (chain ID 31337).</span>
+    <button id="switchNetworkBtn" class="btn small">Perjungti tinklą</button>
+  </div>
+  <div id="appError" class="banner error hidden"></div>
+
+  <div id="txStatus" class="tx hidden"></div>
+
+  <main id="app" class="hidden">
+    <section class="card summary">
+      <div><small>Sutartis</small><code id="contractAddress">–</code></div>
+      <div><small>Pardavėjas</small><code id="sellerAddress">–</code></div>
+      <div><small>Sutarties balansas</small><b id="contractBalance">–</b></div>
+      <div class="withdraw">
+        <small>Mano priskirtos lėšos</small>
+        <b id="myPending">–</b>
+        <button id="withdrawBtn" class="btn primary small">Atsiimti</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Prekės</h2>
+      </div>
+      <div id="products" class="products"></div>
+
+      <form id="productForm" class="inline-form seller-only hidden">
+        <h3>Nauja prekė</h3>
+        <input id="productName" placeholder="Pavadinimas" required />
+        <input id="productPrice" placeholder="Kaina, ETH" inputmode="decimal" required />
+        <button class="btn primary" type="submit">Paskelbti</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Užsakymai</h2>
+        <label class="toggle">
+          <input type="checkbox" id="showAllActions" />
+          Rodyti visus veiksmus (neleistinų veiksmų demonstracijai)
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>Prekė</th><th>Suma</th><th>Pirkėjas</th><th>Kurjeris</th><th>Būsena</th><th>Veiksmai</th>
+            </tr>
+          </thead>
+          <tbody id="orders"></tbody>
+        </table>
+      </div>
+      <p id="noOrders" class="muted-text">Užsakymų dar nėra.</p>
+    </section>
+  </main>
+
+  <section id="intro" class="card intro">
+    <h2>Prisijunkite</h2>
+    <p>Norėdami matyti prekes ir užsakymus, prisijunkite su MetaMask prie vietinio Hardhat tinklo
+      (RPC <code>http://127.0.0.1:8545</code>, chain ID <code>31337</code>).</p>
+  </section>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
